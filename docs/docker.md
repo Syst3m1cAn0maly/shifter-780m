@@ -2,18 +2,23 @@
 
 The image contains the Vulkan engine, its shaders, Mesa RADV and `serve.py`. Models stay outside, mounted on `/models`. The host only needs the `amdgpu` kernel driver (`/dev/dri`).
 
-## Build the image
+## Get the image
 
 ```sh
-docker build -t shifter-780m .
+docker pull ghcr.io/syst3m1can0maly/shifter-780m:latest
 ```
+
+It is rebuilt on each change to the `docker` branch, and each build also has a `sha-<commit>` tag. Pull it before its first use from llama-swap, so that the download does not count against the model's load timeout. `docker run` does not update an image that is already present: pull again to update.
+
+To build it yourself, run `docker build -t shifter-780m .` and use that name instead.
 
 ## Download a model
 
 The image includes `hf`. For example, for Inkling-2-Mini (see the [README](../README.md#2-download-a-model-from-hugging-face) for the other models, and keep the same directory layout):
 
 ```sh
-docker run --rm -v /mnt/models:/models --entrypoint hf shifter-780m \
+docker run --rm -v /mnt/models:/models --entrypoint hf \
+  ghcr.io/syst3m1can0maly/shifter-780m:latest \
   download chrisjaustin/Inkling-2-Mini-SHI4-GGUF \
   Inkling-2-Mini-SHI4.gguf Inkling-2-Mini-DSpark.gguf --local-dir /models/inkling2
 ```
@@ -25,7 +30,8 @@ Useful to check the GPU and the model before adding llama-swap:
 ```sh
 docker run --rm --name shifter --device /dev/dri \
   -p 127.0.0.1:8000:8000 -v /mnt/models:/models:ro -v shifter-cache:/cache \
-  shifter-780m --model /models/inkling2/Inkling-2-Mini-SHI4.gguf \
+  ghcr.io/syst3m1can0maly/shifter-780m:latest \
+  --model /models/inkling2/Inkling-2-Mini-SHI4.gguf \
   --draft /models/inkling2/Inkling-2-Mini-DSpark.gguf
 curl http://127.0.0.1:8000/health
 ```

@@ -7,7 +7,7 @@ healthCheckTimeout: 600
 
 macros:
   # --- Adapt these three -----------------------------------------------------
-  "shifter-image": "shifter-780m:latest"
+  "shifter-image": "ghcr.io/syst3m1can0maly/shifter-780m:latest"
   # Path on the Docker HOST, even when llama-swap itself runs in a container.
   "shifter-models": "/mnt/models"
   # User-defined Docker network that the llama-swap container is attached to.
@@ -17,7 +17,6 @@ macros:
 
   "shifter-run": >
     docker run --rm --name ${MODEL_ID}
-    --pull never
     --network ${shifter-network}
     --device /dev/dri
     --security-opt no-new-privileges

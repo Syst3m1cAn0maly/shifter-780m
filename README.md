@@ -157,6 +157,10 @@ curl -s http://127.0.0.1:8000/v1/chat/completions \
   }'
 ```
 
+### Docker and llama-swap
+
+To run the server in a container, alone or started on demand by [llama-swap](https://github.com/mostlygeek/llama-swap), see [`docs/docker.md`](docs/docker.md).
+
 ---
 
 ## Everyday Server Highlights

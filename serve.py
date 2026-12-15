@@ -12,6 +12,7 @@ ones embedded in the checkpoint. One request runs at a time; the engine keeps
 the last prompt's state, so a follow-up turn only prefills its new tokens.
 """
 import argparse
+import atexit
 import base64
 import hashlib
 import io
@@ -19,6 +20,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -52,6 +54,7 @@ DEFAULT_IMAGE_MAX_TOKENS = 4096
 
 
 PIN_SLOTS = 2          # full KV+state slots in GPU VRAM for reusable system+tools prefixes
+ENGINE_STOP_TIMEOUT = 8  # seconds; below the 10 s `docker stop` grace period
 MAX_DISK_PINS = 4      # max persistent prefix caches kept on disk
 PIN_MIN_TOKENS = 256   # ignore tiny background prompts (e.g. title generation)
 PIN_MAX_TOKENS = 32768 # cap pinned KV VRAM (~640 MiB max per slot)
@@ -126,9 +129,14 @@ class Engine:
         if spec_k > 0:
             cmd += ["--spec-k", str(spec_k), "--mtp-vocab", str(mtp_vocab)]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
+        self._ready = False
+        self._stopping = False
+        atexit.register(self.stop)
         hello = self.read()
         if not hello.get("ready"):
             raise RuntimeError(f"engine failed to start: {hello}")
+        self._ready = True
+        threading.Thread(target=self._exit_with_worker, daemon=True).start()
         self.capacity = hello["capacity"]
         self.spec_k = int(hello.get("spec_k", 0))
         self.vision = bool(hello.get("vision", False))
@@ -156,6 +164,34 @@ class Engine:
         self._fg_wait_lock = threading.Lock()
         if self.cache_dir:
             self._load_disk_cache()
+
+    def stop(self):
+        """Stop the worker. EOF on stdin lets it finish its current operation and
+        save the Vulkan pipeline cache, which it only writes on a clean exit."""
+        self._stopping = True
+        if self._ready:
+            try:
+                self.p.stdin.close()
+            except (OSError, ValueError):
+                pass
+            try:
+                self.p.wait(timeout=ENGINE_STOP_TIMEOUT)
+                return
+            except subprocess.TimeoutExpired:
+                pass
+        self.p.kill()
+        self.p.wait()
+
+    def _exit_with_worker(self):
+        """Exit if the worker dies: no request can succeed without it, and a
+        supervisor (Docker, llama-swap) can only restart a process that exited."""
+        code = self.p.wait()
+        if self._stopping:
+            return
+        sys.stderr.write(f"engine exited unexpectedly (status {code}); shutting down\n")
+        sys.stderr.flush()
+        time.sleep(0.5)  # let in-flight requests report the error
+        os._exit(1)
 
     def begin_fg_wait(self):
         with self._fg_wait_lock:
@@ -2054,6 +2090,8 @@ def main():
     ap.add_argument("--report-effective-usage", action="store_true",
                     help="Report post-compaction effective tokens in OpenAI usage.prompt_tokens")
     args = ap.parse_args()
+    # Explicit handler: as PID 1 in a container, SIGTERM is ignored by default.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         os.nice(10)
     except OSError:

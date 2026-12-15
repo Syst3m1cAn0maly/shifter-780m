@@ -1,0 +1,69 @@
+# shifter-780m models for llama-swap, each in its own container.
+# Merge `macros` and `models` into your existing llama-swap config.yaml.
+# llama-swap must be able to run `docker` (client + access to the Docker socket).
+
+# Global setting: time allowed for a model to load. Keep yours if it is higher.
+healthCheckTimeout: 600
+
+macros:
+  # --- Adapt these three -----------------------------------------------------
+  "shifter-image": "shifter-780m:latest"
+  # Path on the Docker HOST, even when llama-swap itself runs in a container.
+  "shifter-models": "/mnt/models"
+  # User-defined Docker network that the llama-swap container is attached to.
+  # llama-swap on the host or with network_mode: host? See docs/docker.md.
+  "shifter-network": "llama-swap"
+  # ---------------------------------------------------------------------------
+
+  "shifter-run": >
+    docker run --rm --name ${MODEL_ID}
+    --pull never
+    --network ${shifter-network}
+    --device /dev/dri
+    --security-opt no-new-privileges
+    -v ${shifter-models}:/models:ro
+    -v shifter-cache:/cache
+    ${shifter-image}
+    --name ${MODEL_ID}
+
+models:
+  # Text + vision. The engram and mmproj-F16.gguf are found next to the model.
+  "qwen4-35b-a3b-shi4":
+    cmd: |
+      ${shifter-run}
+      --model /models/qwen4/Qwen4-35B-A3B-SHI4.gguf
+    cmdStop: docker stop ${MODEL_ID}
+    proxy: "http://${MODEL_ID}:8000"
+    ttl: 900
+    unloadTimeout: 30
+
+  # Text + vision. The engram and mmproj-F16.gguf are found in /models/qwen4.
+  "qwen4-35b-a3b-exl3":
+    cmd: |
+      ${shifter-run}
+      --model /models/qwen4-exl3-4.17bpw
+    cmdStop: docker stop ${MODEL_ID}
+    proxy: "http://${MODEL_ID}:8000"
+    ttl: 900
+    unloadTimeout: 30
+
+  # Text, smallest footprint, with the DSpark drafter.
+  "inkling-2-mini":
+    cmd: |
+      ${shifter-run}
+      --model /models/inkling2/Inkling-2-Mini-SHI4.gguf
+      --draft /models/inkling2/Inkling-2-Mini-DSpark.gguf
+    cmdStop: docker stop ${MODEL_ID}
+    proxy: "http://${MODEL_ID}:8000"
+    ttl: 900
+    unloadTimeout: 30
+
+  # Text, fastest.
+  "qwen3.6-35b-a3b-sq4":
+    cmd: |
+      ${shifter-run}
+      --model /models/Qwen3.6-35B-A3B-SQ4.gguf
+    cmdStop: docker stop ${MODEL_ID}
+    proxy: "http://${MODEL_ID}:8000"
+    ttl: 900
+    unloadTimeout: 30

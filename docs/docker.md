@@ -47,7 +47,7 @@ How llama-swap reaches the model containers depends on where it runs:
 - **In a container on a user-defined network** (the file as is): set `shifter-network` to that network's name (`docker network ls`). Models are reached by container name and no port is published. Docker's default `bridge` network does not resolve names.
 - **On the host, or with `network_mode: host`**: in `shifter-run`, replace `--network ${shifter-network}` with `-p 127.0.0.1:${PORT}:8000`, and in each model set `proxy: "http://127.0.0.1:${PORT}"`.
 
-llama-swap waits for `/health`, which only answers once the model is loaded. `cmdStop` stops the container cleanly. If the engine crashes, the container exits and llama-swap starts it again on the next request.
+llama-swap waits for `/health`, which only answers once the model is loaded. `cmdStop` stops the container cleanly. If the engine crashes, the server starts a new one by itself and the failed request returns an error.
 
 ## Notes
 

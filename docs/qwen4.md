@@ -33,6 +33,11 @@ Measured with `Qwen4-35B-A3B-SHI4-SQ6Head.gguf` (`~22.86 GiB` resident with 65K 
 | **Decode + lossless MTP (`K=3`), `1K` / `4K` (`ids`)** | — | **39.3 / 40.4 tok/s** (`2.65 / 2.95 tok/rnd`, `76.7% / 74.3%` accept) | `--mtp-vocab 65536`, `2.39 ms` GPU / `2.89 ms` wall (`79.7%` step-1, `52.4%` chain-2, `32.3%` chain-3) |
 | **Decode + lossless MTP (`K=3`), `1.5K` (WikiText-2) / `8K` (`ids8000`)** | — | **31.7 / 33.4 tok/s** | `2.05 / 2.15 tok/rnd` (`51.6% / 61.8%` accept) |
 
+**If prefill is well below these numbers,** compare wall time with GPU time: `build/engine --prefill --timing` prints both. Wall time far above the GPU `total` means the engram reads are the bottleneck, not the GPU. Prefill reads on the order of 100k random 136-byte rows at 8K, so the filesystem under the engram matters:
+
+- **ZFS:** keep the engram on a dataset with a small `recordsize` (16K) and compression off. With `recordsize=1M`, every row read costs about 170 µs even from ARC; on a 780M box that cut 8K prefill from ~810 to ~300 tok/s ([#2](https://github.com/busterwood/shifter-780m/issues/2)). On OpenZFS 2.2+, `cp` block-clones the file and keeps the old record size: copy it with `dd` or another tool that rewrites the data.
+- Compressed filesystems and network storage may have the same problem (not measured): a plain local NVMe filesystem is the safe choice.
+
 ---
 
 ## Kernel and architectural breakdown
@@ -59,14 +64,21 @@ Measured with `Qwen4-35B-A3B-SHI4-SQ6Head.gguf` (`~22.86 GiB` resident with 65K 
 
 | Workload | EXL3 `4.17bpw` | `SHI4` GGUF | Notes |
 |---|---:|---:|---|
-| **Prefill, 1K / 4K / 8K (warm)** | **785 / 1,005–1,021 / 995 tok/s** | 801–818 / 1,017–1,018 / 1,007–1,026 tok/s | `TM=128` fused INT8 WMMA `exl3_gemm.comp` + `posix_fadvise` page-cache release |
-| **Decode, 1K / 4K / 8K (1-tok)** | **24.2 / 24.1 / 24.1 tok/s** | 22.3 / 22.2 / 21.8 tok/s | EXL3 GEMVs at `89–95%` DDR5 peak (`moe.gateup` 74 GB/s, `head` 71.5 GB/s, `moe.down` 69.4 GB/s) |
+| **Prefill, 1K / 4K / 8K (warm)** | **785 / 1,005–1,036 / 995 tok/s** | 801–818 / 1,017–1,018 / 1,007–1,026 tok/s | `TM=128` fused INT8 WMMA `exl3_gemm.comp` + `posix_fadvise` page-cache release |
+| **Decode, 1K / 4K / 8K (1-tok)** | **24.2 / 25.0 / 24.1 tok/s** *(**29.5 tok/s** w/ `ENGINE_DENSE_SQ=4`)* | 22.3 / 22.2 / 21.8 tok/s | EXL3 GEMVs at `89–95%` DDR5 peak + 8-load `gemv_i8` ILP (#12) & LDS BF16 router (#22) |
 | **Decode + lossless MTP (`K=3`), 1K (`ids1000`)** | **43.6 tok/s** (`2.89 tok/rnd`, `79.0%` accept) | 39.3 tok/s (`2.65 tok/rnd`) | `2.00 ms` GPU / `2.19 ms` wall via `SQ4` 65K shortlist (`68 MiB`) |
 | **Decode + lossless MTP (`K=3`), 4K (`ids4000`)** | **47.1 tok/s** (`3.34 tok/rnd`, `80.9%` accept) | 40.4 tok/s (`2.95 tok/rnd`) | Dec 7 MTP: `chain2=63.5%`, `chain3=48.4%`, `avg_toks=2.92`; `T=4` verify `61.9 ms` |
 | **Decode + lossless MTP (`K=3`), 1.5K (WikiText-2) / 8K (`ids8000`)** | **32.7 / 31.6 tok/s** (`1.98 / 1.92 tok/rnd`) | 31.7 / 33.4 tok/s | `53.4% / 51.7%` accept on EXL3; `51.6% / 61.8%` on SHI4 |
 | **WikiText-2 PPL (40 chunks, ctx 512)** | **6.4518** | 6.4113 | `+0.6%` PPL delta; `100%` `argmax=OK` on `--check-verify` (`T=2..5`) & `--check-decode` |
 
 *`3.17bpw_h4_ng8` (`3 bpw` experts, `4 bpw` head, `~16.97 GiB` resident with MTP) is also supported out of the box (`948–996 tok/s` prefill @ 4K–8K, `23.8–24.0 tok/s` 1-tok decode, **43.5 tok/s** MTP `K=3` @ 4K with `3.10 tok/rnd` / `75.7%` accept / `3.22` `avg_toks`, `100%` `argmax=OK` verify).*
+
+**Server startup (cold, NVMe):** `3.17bpw_h4_ng8` reaches serving in ~`42 s`, `SHI4` in ~`41 s`, and `4.17bpw_h5_ng8` loads in ~`26–30 s` warm/staged (`1.05 GiB/s`). The weight upload is batched (one submit per `64 MiB` staging fill) and sourced via `pread()` rather than mmap page faults (contributed by `@crisco-13` in #31); per-phase load timings are logged to `server.log`.
+
+**Opt-in memory & speed tuning (contributed by `@MikManenti`):**
+- `ENGINE_KV_Q8=1` (#19): Q8 KV cache (`272 B` vs `512 B` per head/pos, `-47%` KV memory; `2,750 MiB` vs `4,625 MiB` virtual at 200K capacity, `100%` `argmax=OK` verify).
+- `ENGINE_DENSE_SQ=4` (or `5`, #13): Quantizes dense projections + shared experts for decode, freeing `~3 GB` on EXL3 and lifting 4K 1-tok decode on `4.17bpw` from **25.0 → 29.5 tok/s** (`+20%`) and `T=4` verify from `61.1 → 54.4 ms` (prefill stays at **1,057 tok/s**).
+- `ENGINE_MTP_VOCAB_FILE=<path>` (#26): Custom language-ranked MTP draft shortlist (see [`docs/mtp-vocab.md`](mtp-vocab.md) and `tools/build_mtp_vocab.py`).
 
 ### EXL3 Vulkan kernel highlights
 

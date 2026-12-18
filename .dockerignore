@@ -1,9 +1,12 @@
 *
 !Makefile
-!requirements.txt
+!pyproject.toml
+!uv.lock
 !serve.py
 !compaction.py
 !LICENSE
 !src/
 !third_party/
-!tools/sqref.py
+!tools/
+!tests/
+!vocab/

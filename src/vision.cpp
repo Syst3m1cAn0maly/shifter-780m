@@ -1,8 +1,10 @@
 #include "vision.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <stdexcept>
@@ -145,13 +147,20 @@ VisionModel::VisionModel(vk::Gpu &gpu, const std::filesystem::path &mmprojPath,
   auto mk = [&](const char *name, uint32_t pushBytes) {
     return gpu_.pipeline(spvDir / (std::string(name) + ".spv"), pushBytes);
   };
-  pipe_["gemm"] = mk("vit_gemm_f16", sizeof(VitGemmPush));
+  const bool hasCoop = gpu_.info().cooperativeMatrix;
+  pipe_["gemm"] = mk(hasCoop ? "vit_gemm_f16" : "vit_gemm_f16_rdna2", sizeof(VitGemmPush));
   pipe_["ln"] = mk("vit_layernorm", sizeof(VitLnPush));
   pipe_["qkv_rope"] = mk("vit_qkv_rope", sizeof(VitQkvRopePush));
-  pipe_["attn"] = mk("vit_attn", sizeof(VitAttnPush));
+  pipe_["attn"] = mk(hasCoop ? "vit_attn" : "vit_attn_rdna2", sizeof(VitAttnPush));
   pipe_["gelu"] = mk("vit_gelu_tanh", sizeof(VitGeluPush));
 
   load_mmproj(mmprojPath);
+  if (const char *e = std::getenv("ENGINE_VIT_LAYERS_PER_SUBMIT")) {
+    char *end = nullptr;
+    const unsigned long v = std::strtoul(e, &end, 10);
+    if (end != e && *end == '\0' && v <= 0xFFFFFFFFul)
+      layersPerSubmit_ = uint32_t(v);
+  }
   if (verbose_) {
     std::fprintf(stderr, "vision: loaded %s (%uL hidden=%u heads=%u merge=%u out=%u, %.1f MB VRAM)\n",
                  mmprojPath.filename().c_str(), layers_, hidden_, heads_, spatialMerge_,
@@ -464,6 +473,12 @@ void VisionModel::encode_rgb_u8(const uint8_t *rgb, uint32_t width, uint32_t hei
   const uint32_t nUnits = nPatches / (spatialMerge_ * spatialMerge_);
   const uint32_t patchDim = 3u * patchSize_ * patchSize_;
 
+  // Progress lines let a ring-timeout crash be attributed to image encoding.
+  const auto t0 = std::chrono::steady_clock::now();
+  const std::string lps = layersPerSubmit_ ? std::to_string(layersPerSubmit_) : "all";
+  std::fprintf(stderr, "vision: encoding %ux%u (%u patches, %u tokens, layers/submit=%s)\n", width,
+               height, nPatches, nUnits, lps.c_str());
+
   ensure_scratch(nPatches);
 
   // 1. Pack normalized image patches & bilinear-interpolated 2D pos embeddings in 2x2 merge order.
@@ -531,12 +546,14 @@ void VisionModel::encode_rgb_u8(const uint8_t *rgb, uint32_t width, uint32_t hei
 
   const uint64_t SA = scratch_.address;
   auto R = [&](const char *name) { return SA + soff_[name]; };
+  const bool hasCoop = gpu_.info().cooperativeMatrix;
+  const uint32_t gemmTm = hasCoop ? 128u : 64u;
   auto gemm = [&](const std::string &wname, uint64_t x, uint64_t y, uint32_t T,
                   const std::string &bname, uint64_t residual) {
     const Weight &wt = w_.at(wname);
     uint64_t bAddr = bname.empty() ? 0ull : w_.at(bname).addr;
     VitGemmPush p{wt.addr, x, y, bAddr, residual, wt.cols, wt.rows, T};
-    gpu_.dispatch(pipe_["gemm"], p, (wt.rows + 127u) / 128u, (T + 127u) / 128u);
+    gpu_.dispatch(pipe_["gemm"], p, (wt.rows + 127u) / 128u, (T + gemmTm - 1u) / gemmTm);
   };
 
   gpu_.begin();
@@ -565,6 +582,12 @@ void VisionModel::encode_rgb_u8(const uint8_t *rgb, uint32_t width, uint32_t hei
     VitAttnPush at{R("q"), R("k"), R("v"), R("attn_o"), nPatches, heads_, headDim_, attnScale};
     gpu_.dispatch(pipe_["attn"], at, (nPatches + 63u) / 64u, heads_);
     gpu_.barrier();
+    if (!hasCoop && nPatches >= 8192u) {
+      // Keep large bidirectional attention in its own submission, below the
+      // amdgpu 2 s ring-timeout envelope on RDNA2.
+      gpu_.submit_wait();
+      gpu_.begin();
+    }
 
     gemm(pfx + "attn_out.weight", R("attn_o"), R("x"), nPatches, pfx + "attn_out.bias", R("x"));
     gpu_.barrier();
@@ -583,6 +606,12 @@ void VisionModel::encode_rgb_u8(const uint8_t *rgb, uint32_t width, uint32_t hei
 
     gemm(pfx + "ffn_down.weight", R("ffn"), R("x"), nPatches, pfx + "ffn_down.bias", R("x"));
     gpu_.barrier();
+    // Optional per-chunk submits keep one ViT job short enough for the amdgpu watchdog
+    // (always bound RDNA2 to at most 1 layer per submission).
+    if ((!hasCoop || (layersPerSubmit_ && (il + 1) % layersPerSubmit_ == 0)) && il + 1 < layers_) {
+      gpu_.submit_wait();
+      gpu_.begin();
+    }
   }
 
   // Post-LN per patch -> x holds [nUnits, 4 * hidden_] already contiguous in 2x2 merge order.
@@ -602,6 +631,9 @@ void VisionModel::encode_rgb_u8(const uint8_t *rgb, uint32_t width, uint32_t hei
   gemm("mm.2.weight", R("mm_hid"), R("mm_out"), nUnits, "mm.2.bias", 0ull);
   gpu_.host_barrier();
   gpu_.submit_wait();
+  const double ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  std::fprintf(stderr, "vision: encoded in %.0f ms\n", ms);
 
   outEmbeddings.resize(size_t(nUnits) * outHidden_);
   gpu_.download(scratch_, soff_["mm_out"], outEmbeddings.data(), outEmbeddings.size() * 4u);

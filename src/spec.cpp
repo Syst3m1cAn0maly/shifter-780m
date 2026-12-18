@@ -115,7 +115,7 @@ void Model::verify_layer(uint32_t i, uint32_t Tn, uint32_t pos0, uint32_t gdnIdx
     gpu_.barrier();
     stamp("gdn.out");
   } else {
-    uint64_t kvBytes = uint64_t(c.kvHeads) * opt_.capacity * 256 * 2;
+    uint64_t kvBytes = uint64_t(c.kvHeads) * opt_.capacity * kv_row_bytes();
     uint64_t kc = kv_.address + uint64_t(attnIdx) * 2 * kvBytes, vc = kc + kvBytes;
     const uint32_t QW = (2 * c.heads + 2 * c.kvHeads) * 256;
 
@@ -130,8 +130,21 @@ void Model::verify_layer(uint32_t i, uint32_t Tn, uint32_t pos0, uint32_t gdnIdx
     gpu_.barrier();
 
     uint32_t chunks = (pos0 + Tn + AttnChunk - 1) / AttnChunk;
-    AttnPush at{R("q"), kc, vc, R("part"), c.heads, c.kvHeads, pos0, opt_.capacity, chunks};
-    gpu_.dispatch(pipe_.at("attn_dec_b" + std::to_string(Tn)), at, c.kvHeads, chunks);
+    if (gpu_.info().cooperativeMatrix) {
+      AttnPush at{R("q"), kc, vc, R("part"), c.heads, c.kvHeads, pos0, opt_.capacity, chunks};
+      gpu_.dispatch(pipe_.at("attn_dec_b" + std::to_string(Tn)), at, c.kvHeads, chunks);
+    } else {
+      // RDNA2: one attn_dec dispatch per verify token. chunksT <= chunks keeps
+      // attn_dec.comp's p.n - chunk*CHUNK from underflowing.
+      for (uint32_t t = 0; t < Tn; ++t) {
+        const uint32_t nt = pos0 + t + 1;
+        const uint32_t chunksT = (nt + AttnChunk - 1) / AttnChunk;
+        AttnPush at{R("q") + uint64_t(t) * c.heads * 256u * 4u, kc, vc,
+                    R("part") + uint64_t(t) * c.heads * chunks * 258u * 4u,
+                    c.heads, c.kvHeads, nt, opt_.capacity, chunks};
+        gpu_.dispatch(pipe_["attn_dec"], at, c.kvHeads, chunksT);
+      }
+    }
     gpu_.barrier();
 
     MergePush mg{R("part"), R("big") + uint64_t(c.heads * 256 + c.kvHeads * 256) * 4, R("attn_o"),
@@ -398,7 +411,7 @@ void Model::verify_commit(const std::vector<uint32_t> &tokens, uint32_t keep,
         gpu_.barrier();
         verify_linear("mtp.layers.0.attention.query", R("xn"), mtpCount, R("big"), QW);
         gpu_.barrier();
-        uint64_t kvBytes = uint64_t(c.kvHeads) * opt_.capacity * 256 * 2;
+        uint64_t kvBytes = uint64_t(c.kvHeads) * opt_.capacity * kv_row_bytes();
         uint64_t kc = kv_.address + uint64_t(mtpKvLayer_) * 2 * kvBytes, vc = kc + kvBytes;
         PrepPush pp{R("big"), addr(ck_.param_tensor("mtp/layers/0/attention/query_norm")),
                     addr(ck_.param_tensor("mtp/layers/0/attention/key_norm")), R("q"), kc, vc, 0,

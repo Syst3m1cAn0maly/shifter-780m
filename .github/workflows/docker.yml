@@ -1,9 +1,10 @@
 name: Docker image
 
+# docker: build and publish. claude/sync-*: build only, to check an upstream merge
+# before it reaches docker (see docs/docker.md).
 on:
   push:
-    branches: [docker]
-    paths-ignore: ["**.md", "docs/**", "docker/**"]
+    branches: [docker, "claude/sync-*"]
   workflow_dispatch:
 
 concurrency:
@@ -35,7 +36,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          push: ${{ github.ref_name == 'docker' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

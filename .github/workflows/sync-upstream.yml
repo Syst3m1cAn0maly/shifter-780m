@@ -1,0 +1,122 @@
+name: Sync upstream
+
+# Merges new commits from busterwood/shifter-780m master into the docker
+# branch, builds and tests the image (the Dockerfile runs the unit tests),
+# publishes it, then describes the update in a release. Nothing is pushed
+# if the merge conflicts or the build fails. See docs/docker.md.
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Branch to update (anything but docker is a dry run)
+        default: docker
+      upstream_ref:
+        description: Upstream commit or branch to merge
+        default: master
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: https://github.com/busterwood/shifter-780m.git
+  UPSTREAM_REPO: busterwood/shifter-780m
+  TARGET: ${{ inputs.target || 'docker' }}
+  UPSTREAM_REF: ${{ inputs.upstream_ref || 'master' }}
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 0
+
+      - name: Look for new upstream commits
+        id: check
+        run: |
+          git fetch --no-tags "$UPSTREAM" "$UPSTREAM_REF"
+          new=$(git rev-parse FETCH_HEAD)
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+          if git merge-base --is-ancestor "$new" HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing new upstream." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "base=$(git merge-base "$new" HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Merge
+        if: steps.check.outputs.changed == 'true'
+        id: merge
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git merge --no-ff --no-edit -m "Merge upstream ${UPSTREAM_REF} ($(git rev-parse --short ${{ steps.check.outputs.new }}))" ${{ steps.check.outputs.new }}; then
+            {
+              echo "## Merge conflict with upstream"
+              echo "Nothing was published. Conflicting files:"
+              git diff --name-only --diff-filter=U | sed 's/^/- /'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "short=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.check.outputs.changed == 'true'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.check.outputs.changed == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build, test and publish the image
+        if: steps.check.outputs.changed == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: ${{ env.TARGET == 'docker' }}
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:sha-${{ steps.merge.outputs.short }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Push the merge
+        if: steps.check.outputs.changed == 'true' && env.TARGET == 'docker'
+        run: |
+          git push origin HEAD:docker
+          # Keep the fork's master a mirror of upstream when it can fast-forward.
+          git push origin ${{ steps.check.outputs.new }}:refs/heads/master || true
+
+      - name: Write the release notes
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          python3 .github/scripts/release_notes.py
+          ${{ steps.check.outputs.base }} ${{ steps.check.outputs.new }}
+          ${{ steps.merge.outputs.short }} > notes.md
+          && cat notes.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the release
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(date -u +%Y-%m-%d)
+          tag="image-$day"
+          gh release view "$tag" >/dev/null 2>&1 && tag="image-$day-${{ steps.merge.outputs.short }}"
+          if [ "$TARGET" = docker ]; then
+            gh release create "$tag" --target docker --title "Image du $(date -u +%d/%m/%Y)" -F notes.md
+          else
+            gh release create "test-$tag" --draft --target "$TARGET" --title "[Essai] Image du $(date -u +%d/%m/%Y)" -F notes.md
+          fi

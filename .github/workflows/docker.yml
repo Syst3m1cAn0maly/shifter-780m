@@ -1,10 +1,10 @@
 name: Docker image
 
-# docker: build and publish. claude/sync-*: build only, to check an upstream merge
-# before it reaches docker (see docs/docker.md).
+# Upstream merges are built by sync-upstream.yml, as pushes made with
+# GITHUB_TOKEN do not start this workflow.
 on:
   push:
-    branches: [docker, "claude/sync-*"]
+    branches: [docker]
   workflow_dispatch:
 
 concurrency:
@@ -36,7 +36,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: ${{ github.ref_name == 'docker' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

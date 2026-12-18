@@ -8,7 +8,7 @@ The image contains the Vulkan engine, its shaders, Mesa RADV and `serve.py`. Mod
 docker pull ghcr.io/syst3m1can0maly/shifter-780m:latest
 ```
 
-It is rebuilt on each change to the `docker` branch, and each build also has a `sha-<commit>` tag. A scheduled task merges new commits from the upstream `master` branch: it pushes them to a `claude/sync-*` branch first, where the image is built and tested without being published, and moves them to `docker` only if that build succeeds. Each update is described in a [release](https://github.com/Syst3m1cAn0maly/shifter-780m/releases). Pull it before its first use from llama-swap, so that the download does not count against the model's load timeout. `docker run` does not update an image that is already present: pull again to update.
+It is rebuilt on each change to the `docker` branch, and each build also has a `sha-<commit>` tag. Each night, the `Sync upstream` workflow merges new commits from the upstream `master` branch, then builds and tests the image. It publishes the image and updates `docker` only if the merge has no conflict and the build succeeds. Each update is described in a [release](https://github.com/Syst3m1cAn0maly/shifter-780m/releases); a failed run leaves everything unchanged and shows the reason in its summary. Pull it before its first use from llama-swap, so that the download does not count against the model's load timeout. `docker run` does not update an image that is already present: pull again to update.
 
 To build it yourself, run `docker build -t shifter-780m .` and use that name instead.
 

@@ -38,6 +38,22 @@ for line in git("log", "--first-parent", "--reverse", "--format=%h%x09%s", f"{ba
     else:
         direct.append((sha, subject))
 
+def flags(rev):
+    """Server options and engine environment variables defined at rev."""
+    text = ""
+    for path in ("serve.py", *git("ls-tree", "-r", "--name-only", rev, "src").split()):
+        if path.endswith((".py", ".cpp", ".hpp")):
+            text += git("show", f"{rev}:{path}")
+    opts = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', text))
+    envs = set(re.findall(r'getenv\("([A-Z0-9_]+)"\)', text))
+    return opts, envs
+
+
+old_opts, old_envs = flags(base)
+new_opts, new_envs = flags(new)
+build_files = [f for f in git("diff", "--name-only", base, new).split()
+               if f in ("Makefile", "pyproject.toml", "uv.lock") or f.startswith(("third_party/", "src/shaders/build"))]
+
 day = git("log", "-1", "--format=%cd", "--date=format:%d/%m/%Y", new).strip()
 print(f"**Image :** `{image}:sha-{short}` (aussi `latest`)")
 print(f"**Source :** `{repo}` `master` jusqu'à `{new[:7]}` ({day}), "
@@ -53,6 +69,19 @@ if direct:
     print("## Commits directs")
     for sha, subject in direct:
         print(f"- [`{sha}`](https://github.com/{repo}/commit/{sha}) {subject}")
+    print()
+changes = [
+    ("Nouvelles options de `serve.py`", sorted(new_opts - old_opts)),
+    ("Options de `serve.py` supprimées (à retirer de la config llama-swap)", sorted(old_opts - new_opts)),
+    ("Nouvelles variables d'environnement du moteur (à passer avec `-e`)", sorted(new_envs - old_envs)),
+    ("Variables d'environnement supprimées", sorted(old_envs - new_envs)),
+    ("Fichiers de construction modifiés (le build a réussi, mais à surveiller)", build_files),
+]
+if any(items for _, items in changes):
+    print("## À vérifier")
+    for label, items in changes:
+        if items:
+            print(f"- **{label} :** " + ", ".join(f"`{i}`" for i in items))
     print()
 print("## Vérifications")
 print("- Fusion sans conflit, construction de l'image et tests unitaires du projet : réussis.")

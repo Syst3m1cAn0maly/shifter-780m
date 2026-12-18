@@ -6,7 +6,8 @@ name: Sync upstream
 # if the merge conflicts or the build fails. See docs/docker.md.
 on:
   schedule:
-    - cron: "47 3 * * *"
+    - cron: "0 10 * * 6"  # Saturdays at 10:00, Paris time
+      timezone: "Europe/Paris"
   workflow_dispatch:
     inputs:
       target:

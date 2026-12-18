@@ -103,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          python3 .github/scripts/release_notes.py
+          git show ${{ github.sha }}:.github/scripts/release_notes.py | python3 -
           ${{ steps.check.outputs.base }} ${{ steps.check.outputs.new }}
           ${{ steps.merge.outputs.short }} > notes.md
           && cat notes.md >> "$GITHUB_STEP_SUMMARY"

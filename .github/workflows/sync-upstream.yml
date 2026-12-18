@@ -43,6 +43,7 @@ jobs:
         run: |
           git fetch --no-tags "$UPSTREAM" "$UPSTREAM_REF"
           new=$(git rev-parse FETCH_HEAD)
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
           echo "new=$new" >> "$GITHUB_OUTPUT"
           if git merge-base --is-ancestor "$new" HEAD; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -85,8 +86,8 @@ jobs:
           platforms: linux/amd64
           push: ${{ env.TARGET == 'docker' }}
           tags: |
-            ghcr.io/${{ github.repository }}:latest
-            ghcr.io/${{ github.repository }}:sha-${{ steps.merge.outputs.short }}
+            ${{ steps.check.outputs.image }}:latest
+            ${{ steps.check.outputs.image }}:sha-${{ steps.merge.outputs.short }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

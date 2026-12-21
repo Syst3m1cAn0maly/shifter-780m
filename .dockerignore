@@ -3,6 +3,7 @@
 !pyproject.toml
 !uv.lock
 !serve.py
+!shifter_serve/
 !compaction.py
 !LICENSE
 !src/

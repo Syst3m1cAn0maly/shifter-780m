@@ -41,7 +41,8 @@ for line in git("log", "--first-parent", "--reverse", "--format=%h%x09%s", f"{ba
 def flags(rev):
     """Server options and engine environment variables defined at rev."""
     text = ""
-    for path in ("serve.py", *git("ls-tree", "-r", "--name-only", rev, "src").split()):
+    files = git("ls-tree", "-r", "--name-only", rev, "src", "shifter_serve").split()
+    for path in ("serve.py", "compaction.py", *files):
         if path.endswith((".py", ".cpp", ".hpp")):
             text += git("show", f"{rev}:{path}")
     opts = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', text))
@@ -71,8 +72,8 @@ if direct:
         print(f"- [`{sha}`](https://github.com/{repo}/commit/{sha}) {subject}")
     print()
 changes = [
-    ("Nouvelles options de `serve.py`", sorted(new_opts - old_opts)),
-    ("Options de `serve.py` supprimées (à retirer de la config llama-swap)", sorted(old_opts - new_opts)),
+    ("Nouvelles options du serveur", sorted(new_opts - old_opts)),
+    ("Options du serveur supprimées (à retirer de la config llama-swap)", sorted(old_opts - new_opts)),
     ("Nouvelles variables d'environnement du moteur (à passer avec `-e`)", sorted(new_envs - old_envs)),
     ("Variables d'environnement supprimées", sorted(old_envs - new_envs)),
     ("Fichiers de construction modifiés (le build a réussi, mais à surveiller)", build_files),

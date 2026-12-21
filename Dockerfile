@@ -19,6 +19,7 @@ RUN make -j"$(nproc)" build/engine build/spv/.stamp \
  && rm build/*.o
 # Upstream unit tests: a merge that breaks the server fails the build.
 COPY serve.py compaction.py ./
+COPY shifter_serve shifter_serve
 COPY tools tools
 COPY tests tests
 RUN .venv/bin/python -m unittest discover -s tests
@@ -31,6 +32,7 @@ WORKDIR /app
 COPY --from=build /app/.venv .venv
 COPY --from=build /app/build build
 COPY LICENSE serve.py compaction.py ./
+COPY shifter_serve shifter_serve
 COPY tools/sqref.py tools/
 COPY vocab vocab
 

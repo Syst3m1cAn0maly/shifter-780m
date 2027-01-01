@@ -54,7 +54,7 @@ def flags(rev):
 old_opts, old_envs = flags(base)
 new_opts, new_envs = flags(new)
 build_files = [f for f in git("diff", "--name-only", base, new).split()
-               if f in ("Makefile", "pyproject.toml", "uv.lock") or f.startswith(("third_party/", "src/shaders/build"))]
+               if f in ("Makefile", "pyproject.toml", "uv.lock", "Dockerfile", ".dockerignore") or f.startswith(("third_party/", "src/shaders/build"))]
 
 day = git("log", "-1", "--format=%cd", "--date=format:%d/%m/%Y", new).strip()
 print(f"**Image :** `{image}:sha-{short}` (aussi `latest`)")

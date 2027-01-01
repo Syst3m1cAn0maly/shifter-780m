@@ -10,7 +10,9 @@ docker pull ghcr.io/syst3m1can0maly/shifter-780m:latest
 
 It is rebuilt on each change to the `docker` branch, and each build also has a `sha-<commit>` tag. Every Saturday at 10:00 (Paris time), the `Sync upstream` workflow merges new commits from the upstream `master` branch, then builds and tests the image. It publishes the image and updates `docker` only if the merge has no conflict and the build succeeds. Each update is described in a [release](https://github.com/Syst3m1cAn0maly/shifter-780m/releases); a failed run leaves everything unchanged and shows the reason in its summary. Pull it before its first use from llama-swap, so that the download does not count against the model's load timeout. `docker run` does not update an image that is already present: pull again to update.
 
-To build it yourself, run `docker build -t shifter-780m .` and use that name instead.
+The image is built in two steps. The root `Dockerfile` is upstream's, kept unchanged so that upstream changes to it merge without conflict. `docker/Dockerfile` adds the fork's layer on top: the `hf` download tool, the `/cache` volume and entrypoint used below, and the upstream unit tests, which fail the build if a merge breaks the server. The server's clean shutdown on `docker stop` is in the fork's code, not in the Dockerfile.
+
+To build it yourself, run `docker buildx bake` (the `shifter-780m` image, see `docker-bake.hcl`) and use that name instead. Without buildx: `docker build -t shifter-780m-upstream . && docker build -f docker/Dockerfile -t shifter-780m .`
 
 ## Download a model
 

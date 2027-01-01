@@ -81,16 +81,19 @@ jobs:
           password: ${{ github.token }}
       - name: Build, test and publish the image
         if: steps.check.outputs.changed == 'true'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+        env:
+          TAGS: ${{ steps.check.outputs.image }}:latest,${{ steps.check.outputs.image }}:sha-${{ steps.merge.outputs.short }}
         with:
-          context: .
-          platforms: linux/amd64
-          push: ${{ env.TARGET == 'docker' }}
-          tags: |
-            ${{ steps.check.outputs.image }}:latest
-            ${{ steps.check.outputs.image }}:sha-${{ steps.merge.outputs.short }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          source: .
+          targets: image
+          set: |
+            image.output=type=${{ env.TARGET == 'docker' && 'registry' || 'cacheonly' }}
+            image.labels.org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            upstream.cache-from=type=gha,scope=upstream
+            upstream.cache-to=type=gha,mode=max,scope=upstream
+            image.cache-from=type=gha,scope=image
+            image.cache-to=type=gha,mode=max,scope=image
 
       - name: Push the merge
         if: steps.check.outputs.changed == 'true' && env.TARGET == 'docker'

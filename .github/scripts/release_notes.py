@@ -46,7 +46,8 @@ def flags(rev):
         if path.endswith((".py", ".cpp", ".hpp")):
             text += git("show", f"{rev}:{path}")
     opts = set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', text))
-    envs = set(re.findall(r'getenv\("([A-Z0-9_]+)"\)', text))
+    # Any ENGINE_*/QWEN*_ string literal: variables are read through getenv() and helpers.
+    envs = set(re.findall(r'"((?:ENGINE|QWEN[0-9]*)_[A-Z0-9_]+)"', text))
     return opts, envs
 
 

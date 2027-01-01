@@ -43,6 +43,8 @@ def main():
     ap.add_argument("--image-max-tokens", type=int, default=DEFAULT_IMAGE_MAX_TOKENS,
                     help="Max visual tokens per image before resizing (default: 4096)")
     ap.add_argument("--engine", default=os.path.join(HERE, "build/engine"))
+    ap.add_argument("--device", default="",
+                    help="Vulkan device index (0-based) or name substring (default: automatic)")
     ap.add_argument("--name", default=None,
                     help="Model id reported by /v1/models (default: inferred from checkpoint)")
     ap.add_argument("--host", default="127.0.0.1")
@@ -114,6 +116,10 @@ def main():
                     help="Minimum MemAvailable MiB required for background candidate state (default: 4096)")
     ap.add_argument("--report-effective-usage", action="store_true",
                     help="Report post-compaction effective tokens in OpenAI usage.prompt_tokens")
+    ap.add_argument("--slots", dest="slots", action=argparse.BooleanOptionalAction, default=True,
+                    help="Serve the llama.cpp-compatible GET /slots monitoring endpoint (default: on)")
+    ap.add_argument("--slot-save-path", default="",
+                    help="Directory for POST /slots save/restore state files (empty: slot actions disabled)")
     args = ap.parse_args()
     # Explicit handler: as PID 1 in a container, SIGTERM is ignored by default.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
